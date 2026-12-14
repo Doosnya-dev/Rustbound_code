@@ -78,6 +78,9 @@ var _completed_lines: Array[String] = []
 var _ar_scanner_ready: bool = false
 var _cached_player_state: PlayerState = null
 
+const HUD_SCALE: float = 1.666667
+const HUD_PIVOT: Vector2 = Vector2(1600.0, 900.0)
+
 
 func _ready() -> void:
 	visible = false
@@ -168,6 +171,8 @@ func _build_visor_hud() -> void:
 
 	_hud_root = Control.new()
 	_hud_root.size = Vector2(3200, 1800)
+	_hud_root.pivot_offset = HUD_PIVOT
+	_hud_root.scale = Vector2(HUD_SCALE, HUD_SCALE)
 	_hud_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 
 	visor_viewport.add_child(_hud_root)
@@ -176,20 +181,20 @@ func _build_visor_hud() -> void:
 	var dim_col := Color(0.52, 0.98, 1.0, 1.0)
 
 	_build_transparent_terminal(
-		Vector2(1165, 705),
+		Vector2(950, 570),
 		Vector2(260, 210),
 		col
 	)
 
 	_lbl_left_optics = _make_hud_lbl(
-		Vector2(1175, 715),
+		Vector2(950, 620),
 		11,
 		col
 	)
 	_lbl_left_optics.size = Vector2(260, 100)
 
 	_lbl_top = _make_hud_lbl(
-		Vector2(1425, 680),
+		Vector2(1345, 635),
 		13,
 		col
 	)
@@ -197,7 +202,7 @@ func _build_visor_hud() -> void:
 	_lbl_top.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 
 	_lbl_bio = RichTextLabel.new()
-	_lbl_bio.position = Vector2(1425, 945)
+	_lbl_bio.position = Vector2(1475, 1095)
 	_lbl_bio.size = Vector2(500, 150)
 	_lbl_bio.bbcode_enabled = true
 	_lbl_bio.fit_content = false
@@ -230,21 +235,20 @@ func _build_visor_hud() -> void:
 	)
 
 	_lbl_right_ctrl = _make_hud_lbl(
-		Vector2(1825, 715),
+		Vector2(1945, 620),
 		11,
 		col
 	)
 	_lbl_right_ctrl.size = Vector2(260, 100)
 
 	_lbl_right_med = _make_hud_lbl(
-		Vector2(1825, 865),
+		Vector2(2095, 720),
 		11,
 		dim_col
 	)
 	_lbl_right_med.size = Vector2(280, 200)
 
 	_reset_modules_visibility()
-
 
 func _build_transparent_terminal(
 	pos: Vector2,
@@ -1094,8 +1098,13 @@ func _update_aabb_tracking(cam: Camera3D) -> void:
 	var trackables := get_tree().get_nodes_in_group("ar_trackable")
 	var space := get_world_3d().direct_space_state
 
+	var camera_viewport := cam.get_viewport()
+
+	if camera_viewport == null or visor_viewport == null:
+		return
+
+	var scr_size := camera_viewport.get_visible_rect().size
 	var vp_size := Vector2(visor_viewport.size)
-	var scr_size := get_viewport().get_visible_rect().size
 
 	if scr_size.x <= 0.0 or scr_size.y <= 0.0:
 		return
@@ -1127,7 +1136,6 @@ func _update_aabb_tracking(cam: Camera3D) -> void:
 		if cam.is_position_behind(c_pos):
 			continue
 
-		# Проверка прямой видимости.
 		var q := PhysicsRayQueryParameters3D.create(
 			cam.global_position,
 			c_pos
@@ -1143,10 +1151,7 @@ func _update_aabb_tracking(cam: Camera3D) -> void:
 		if not hit.is_empty():
 			var collider = hit["collider"]
 
-			if (
-				collider != item
-				and not item.is_ancestor_of(collider)
-			):
+			if collider != item and not item.is_ancestor_of(collider):
 				continue
 
 		var rect := _get_projected_aabb(
@@ -1163,18 +1168,18 @@ func _update_aabb_tracking(cam: Camera3D) -> void:
 
 		var box := _get_or_create_box(item)
 
+		# Переводим координаты экранной проекции
+		# в локальные координаты масштабированного HUD.
 		box.visible = true
-		box.position = rect.position
-		box.size = rect.size
+		box.position = HUD_PIVOT + (
+			rect.position - HUD_PIVOT
+		) / HUD_SCALE
+		box.size = rect.size / HUD_SCALE
 
 		var label := box.get_node("InfoLabel") as Label
 		var color := _get_trackable_color(item)
 
-		label.add_theme_color_override(
-			"font_color",
-			color
-		)
-
+		label.add_theme_color_override("font_color", color)
 		label.text = _get_trackable_label(item, dist)
 
 		var style := box.get_theme_stylebox("panel") as StyleBoxFlat
@@ -1186,7 +1191,6 @@ func _update_aabb_tracking(cam: Camera3D) -> void:
 		if not is_instance_valid(t):
 			_ar_boxes[t].queue_free()
 			_ar_boxes.erase(t)
-
 		elif not t in seen:
 			_ar_boxes[t].visible = false
 
@@ -1208,19 +1212,20 @@ func _get_projected_aabb(
 	):
 		var mi := c as MeshInstance3D
 
-		if mi and mi.mesh and mi.visible:
-			var la := mi.mesh.get_aabb()
+		if mi and mi.mesh and mi.is_visible_in_tree():
+			var local_aabb := mi.mesh.get_aabb()
 
 			for i in 8:
-				var cw := mi.global_transform * la.get_endpoint(i)
-
-				aabb = (
-					AABB(cw, Vector3.ZERO)
-					if not ok
-					else aabb.expand(cw)
+				var world_point := (
+					mi.global_transform
+					* local_aabb.get_endpoint(i)
 				)
 
-				ok = true
+				if not ok:
+					aabb = AABB(world_point, Vector3.ZERO)
+					ok = true
+				else:
+					aabb = aabb.expand(world_point)
 
 	if not ok:
 		aabb = AABB(
@@ -1232,17 +1237,19 @@ func _get_projected_aabb(
 	var max_p := Vector2(-INF, -INF)
 
 	for i in 8:
-		var pt := aabb.get_endpoint(i)
+		var world_point := aabb.get_endpoint(i)
 
-		if cam.is_position_behind(pt):
+		if cam.is_position_behind(world_point):
 			continue
 
-		var vp_pt := (
-			cam.unproject_position(pt) / scr_size
+		var screen_point := cam.unproject_position(world_point)
+
+		var visor_point := (
+			screen_point / scr_size
 		) * vp_size
 
-		min_p = min_p.min(vp_pt)
-		max_p = max_p.max(vp_pt)
+		min_p = min_p.min(visor_point)
+		max_p = max_p.max(visor_point)
 
 	if min_p.x == INF:
 		return Rect2()
@@ -1302,7 +1309,7 @@ func _get_or_create_box(item: Node3D) -> Control:
 	)
 
 	box.add_child(lbl)
-	visor_viewport.add_child(box)
+	_hud_root.add_child(box)
 
 	_ar_boxes[item] = box
 
