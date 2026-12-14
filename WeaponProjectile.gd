@@ -1,8 +1,11 @@
+
 extends RigidBody3D
 class_name WeaponProjectile
 
 @export var velocity: float = 715.0
 @export var lifetime: float = 5.0
+
+var ammo_id: String = ""
 
 var damage: int = 20
 var damage_type: String = "physical"

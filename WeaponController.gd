@@ -53,6 +53,7 @@ var is_burst_firing: bool = false
 
 var default_fov: float = 75.0
 
+
 func _ready() -> void:
 	player = get_parent() as Node3D
 
@@ -81,10 +82,8 @@ func _ready() -> void:
 	if camera != null:
 		default_fov = camera.fov
 
-	if player_state != null:
-		if player_state.equipped_weapon_main != null:
-			equip_weapon(player_state.equipped_weapon_main)
-
+	# Оружие больше не поднимается автоматически из main-слота.
+	# В руки оно попадает через WorldItem.take.
 
 func _find_player_body() -> void:
 	var node: Node = get_parent()
@@ -108,18 +107,15 @@ func _find_player_state() -> void:
 # ЭКИПИРОВКА
 # =============================================================================
 
-func equip_weapon(weapon: WeaponData) -> void:
-	unequip_weapon()
 
+func equip_weapon(weapon: WeaponData) -> void:
 	if weapon == null:
 		return
 
-	if weapon_instance == null:
-		push_error("[WeaponController] WeaponInstance недоступен.")
-		return
-
-	if player_state == null:
-		push_error("[WeaponController] PlayerState недоступен.")
+	if current_weapon != null:
+		push_warning(
+			"[WeaponController] Игрок уже держит оружие."
+		)
 		return
 
 	if weapon.weapon_scene == null:
@@ -129,19 +125,6 @@ func equip_weapon(weapon: WeaponData) -> void:
 		)
 		return
 
-	var runtime: WeaponRuntimeState = (
-		player_state.get_weapon_runtime_state(weapon)
-	)
-
-	if runtime == null:
-		push_error("[WeaponController] Не удалось получить WeaponRuntimeState.")
-		return
-
-	current_weapon = weapon
-	weapon_runtime_state = runtime
-	weapon_runtime_state.weapon_data = weapon
-	weapon_runtime_state.is_equipped = true
-
 	var instance: Node = weapon.weapon_scene.instantiate()
 
 	if not instance is Node3D:
@@ -149,15 +132,109 @@ func equip_weapon(weapon: WeaponData) -> void:
 			"[WeaponController] Корень сцены оружия должен быть Node3D."
 		)
 		instance.queue_free()
-		current_weapon = null
-		weapon_runtime_state = null
 		return
 
-	weapon_model = instance as Node3D
-	weapon_instance.add_child(weapon_model)
+	if not _activate_weapon_model(weapon, instance as Node3D):
+		instance.queue_free()
+
+
+func take_world_weapon(
+	weapon: WeaponData,
+	world_item: WorldItem
+) -> bool:
+	if weapon == null or world_item == null:
+		return false
+
+	if not is_instance_valid(world_item):
+		return false
+
+	if current_weapon != null:
+		push_warning(
+			"[WeaponController] Сначала нужно освободить руки от текущего оружия."
+		)
+		return false
+
+	if weapon_instance == null:
+		push_error("[WeaponController] WeaponInstance недоступен.")
+		return false
+
+	if player_state == null:
+		push_error("[WeaponController] PlayerState недоступен.")
+		return false
+
+	if weapon.weapon_scene == null:
+		push_error(
+			"[WeaponController] Для оружия %s не назначена weapon_scene."
+			% weapon.item_id
+		)
+		return false
+
+	if world_item.visual_anchor == null:
+		push_error("[WeaponController] У WorldItem отсутствует VisualAnchor.")
+		return false
+
+	if world_item.visual_anchor.get_child_count() == 0:
+		push_error("[WeaponController] В VisualAnchor отсутствует модель оружия.")
+		return false
+
+	var model := world_item.visual_anchor.get_child(0) as Node3D
+
+	if model == null:
+		push_error("[WeaponController] Модель оружия должна быть Node3D.")
+		return false
+
+	return _activate_weapon_model(weapon, model)
+
+
+func _activate_weapon_model(
+	weapon: WeaponData,
+	model: Node3D
+) -> bool:
+	if weapon == null or model == null:
+		return false
+
+	if current_weapon != null:
+		return false
+
+	if weapon_instance == null or player_state == null:
+		return false
+
+	var runtime: WeaponRuntimeState = (
+		player_state.get_weapon_runtime_state(weapon)
+	)
+
+	if runtime == null:
+		push_error("[WeaponController] Не удалось получить WeaponRuntimeState.")
+		return false
+
+	# Переносим существующий узел, не создавая копию.
+	if model.get_parent() == null:
+		weapon_instance.add_child(model)
+	elif model.get_parent() != weapon_instance:
+		model.reparent(weapon_instance, false)
+
+	weapon_model = model
+	current_weapon = weapon
+	weapon_runtime_state = runtime
+
+	weapon_runtime_state.weapon_data = weapon
+	weapon_runtime_state.is_equipped = true
+	weapon_runtime_state.is_aiming = false
 
 	_find_weapon_parts()
+
+	if muzzle == null:
+		push_warning(
+			"[WeaponController] В WeaponScene не найден Marker3D Muzzle."
+		)
+
+	if mesh_magazine == null:
+		push_warning(
+			"[WeaponController] В WeaponScene не найден узел Magazine."
+		)
+
 	_ensure_fire_mode_selected()
+	_select_safe_fire_mode_on_pickup()
 
 	is_firing = false
 	is_burst_firing = false
@@ -171,6 +248,22 @@ func equip_weapon(weapon: WeaponData) -> void:
 			weapon_runtime_state.current_magazine != null
 		)
 
+	return true
+
+
+func _select_safe_fire_mode_on_pickup() -> bool:
+	if current_weapon == null or weapon_runtime_state == null:
+		return false
+
+	for mode: WeaponFireModeData in current_weapon.fire_mode_data:
+		if mode == null:
+			continue
+
+		if mode.mode_type == WeaponFireModeData.FireModeType.SAFE:
+			weapon_runtime_state.selected_fire_mode_id = mode.mode_id
+			return true
+
+	return false
 
 func unequip_weapon() -> void:
 	is_firing = false
@@ -546,9 +639,6 @@ func _try_fire() -> bool:
 	if muzzle == null or projectile_scene == null:
 		return false
 
-	if _is_muzzle_blocked():
-		return false
-
 	# Для выстрела обязательно нужен патрон в патроннике.
 	if not weapon_runtime_state.chamber_is_loaded:
 		return false
@@ -567,8 +657,7 @@ func _try_fire() -> bool:
 	if not manager.try_fire(weapon_runtime_state):
 		return false
 
-	# Создаём снаряд. Если создание не удалось, патрон остаётся
-	# в патроннике и не расходуется.
+	# Создаём физический снаряд.
 	if not _spawn_projectile(ammo_id):
 		return false
 
@@ -610,61 +699,33 @@ func _get_shot_interval(mode: WeaponFireModeData) -> float:
 	return interval / maxf(mode.fire_rate_multiplier, 0.01)
 
 
-func _is_muzzle_blocked() -> bool:
-	if muzzle == null:
-		return true
-
-	var world: World3D = muzzle.get_world_3d()
-
-	if world == null:
-		return true
-
-	var origin: Vector3 = muzzle.global_position
-	var direction: Vector3 = -muzzle.global_basis.z.normalized()
-
-	var query: PhysicsRayQueryParameters3D = (
-		PhysicsRayQueryParameters3D.create(
-			origin,
-			origin + direction * 0.15
-		)
-	)
-
-	if player_fps != null:
-		query.exclude = [player_fps.get_rid()]
-
-	var state: PhysicsDirectSpaceState3D = (
-		world.direct_space_state
-	)
-
-	var hit: Dictionary = state.intersect_ray(query)
-
-	return not hit.is_empty()
-
-
 func _spawn_projectile(ammo_id: String) -> bool:
 	if projectile_scene == null or muzzle == null:
 		return false
 
-	var projectile: Node = projectile_scene.instantiate()
+	var instance: Node = projectile_scene.instantiate()
 
-	if not projectile is Node3D:
-		push_error("[WeaponController] Корень снаряда должен быть Node3D.")
-		projectile.queue_free()
+	if not instance is WeaponProjectile:
+		push_error(
+			"[WeaponController] ProjectileScene должен иметь скрипт WeaponProjectile."
+		)
+		instance.queue_free()
 		return false
 
-	var projectile_node: Node3D = projectile as Node3D
+	var projectile: WeaponProjectile = instance as WeaponProjectile
+
 	var world: Node = get_tree().current_scene
 
 	if world == null:
-		projectile_node.queue_free()
+		projectile.queue_free()
 		return false
-
-	world.add_child(projectile_node)
 
 	var direction: Vector3 = -muzzle.global_basis.z.normalized()
 
-	projectile_node.global_position = muzzle.global_position
-	projectile_node.global_basis = Basis.looking_at(
+	world.add_child(projectile)
+
+	projectile.global_position = muzzle.global_position
+	projectile.global_basis = Basis.looking_at(
 		direction,
 		Vector3.UP
 	)
@@ -674,35 +735,20 @@ func _spawn_projectile(ammo_id: String) -> bool:
 	if current_weapon != null and current_weapon.base_muzzle_velocity > 0.0:
 		velocity = current_weapon.base_muzzle_velocity
 
-	projectile_node.set("velocity", velocity)
-	projectile_node.set("lifetime", projectile_lifetime)
-	projectile_node.set("ammo_id", ammo_id)
+	projectile.velocity = velocity
+	projectile.lifetime = projectile_lifetime
+	projectile.ammo_id = ammo_id
 
-	# Временная совместимость со старым WeaponProjectile.
-	projectile_node.set(
-		"damage",
-		randi_range(
-			current_weapon.damage_min,
-			current_weapon.damage_max
-		)
+	projectile.damage = randi_range(
+		current_weapon.damage_min,
+		current_weapon.damage_max
 	)
 
-	projectile_node.set(
-		"damage_type",
-		current_weapon.damage_type
-	)
+	projectile.damage_type = current_weapon.damage_type
 
-	if projectile_node.has_method("launch"):
-		projectile_node.call("launch", direction, player_fps)
-	else:
-		push_error(
-			"[WeaponController] У снаряда отсутствует метод launch()."
-		)
-		projectile_node.queue_free()
-		return false
+	projectile.launch(direction, player_fps)
 
 	return true
-
 
 # =============================================================================
 # ОТДАЧА

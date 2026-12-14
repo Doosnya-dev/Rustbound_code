@@ -105,38 +105,38 @@ func _apply_item_data(data: Resource) -> void:
 		if data.world_model.resource_path != "":
 			model_path = data.world_model.resource_path
 
-
 func _load_visual() -> void:
 	if visual_anchor == null:
 		return
 
-	# Не создаём вторую модель, если визуал уже установлен.
 	if visual_anchor.get_child_count() > 0:
 		return
 
 	var scene: PackedScene = null
 
-	# Оружие использует специализированную WeaponScene.
 	if item_data is WeaponData:
 		scene = item_data.weapon_scene
-
-	# Обычные предметы используют world_model из паспорта.
 	elif item_data and "world_model" in item_data:
 		scene = item_data.world_model
 
-	# Резерв для старых предметов с путём к GLB.
 	if scene == null and model_path != "":
 		if ResourceLoader.exists(model_path):
 			var loaded_resource: Resource = load(model_path)
-
 			if loaded_resource is PackedScene:
 				scene = loaded_resource
 
 	if scene == null:
+		push_warning("WorldItem: для предмета %s не назначена сцена модели." % item_name)
 		return
 
-	visual_anchor.add_child(scene.instantiate())
+	var instance: Node = scene.instantiate()
+	visual_anchor.add_child(instance)
 
+	if item_data is WeaponData:
+		if instance.has_method("setup_weapon"):
+			instance.call("setup_weapon", item_data, null)
+		else:
+			push_error("WorldItem: WeaponScene не содержит метода setup_weapon().")
 
 func _on_interacted(action_id: String, interactor: Node) -> void:
 	if action_id == "equip" and item_category == "HELMET":
@@ -152,6 +152,33 @@ func _on_interacted(action_id: String, interactor: Node) -> void:
 			rig.equip_headgear(model_path, eye_offset, is_smart_helmet)
 
 		queue_free()
+		return
 
-	elif action_id == "take":
+	if action_id == "take":
+		# Оружие передаётся непосредственно в WeaponController.
+		if item_data is WeaponData:
+			if interactor == null:
+				push_warning("[WorldItem] Не удалось определить игрока.")
+				return
+
+			var controller := interactor.find_child(
+				"WeaponController",
+				true,
+				false
+			) as WeaponController
+
+			if controller == null:
+				push_warning("[WorldItem] WeaponController игрока не найден.")
+				return
+
+			var weapon: WeaponData = item_data as WeaponData
+
+			if not controller.take_world_weapon(weapon, self):
+				return
+
+			# WorldItem удаляется только после успешной передачи.
+			queue_free()
+			return
+
+		# Поведение остальных предметов пока оставлено прежним.
 		queue_free()

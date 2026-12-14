@@ -22,43 +22,45 @@ func setup_weapon(
 
 func _load_weapon_model() -> void:
 	if model_root == null:
-		push_error("[WeaponScene] Узел Model не найден.")
+		push_error("WeaponScene: узел Model не найден.")
 		return
 
 	if weapon_data == null:
-		push_error("[WeaponScene] WeaponData не передан.")
+		push_error("WeaponScene: WeaponData не назначен.")
 		return
 
 	if is_instance_valid(model_instance):
 		model_instance.queue_free()
 		model_instance = null
 
-	var path: String = weapon_data.world_model_path
-
-	if path.is_empty():
-		push_error("[WeaponScene] Не указан world_model_path.")
-		return
-
-	if not ResourceLoader.exists(path):
-		push_error("[WeaponScene] Модель не найдена: " + path)
-		return
-
-	var packed_scene: PackedScene = load(path) as PackedScene
+	var packed_scene: PackedScene = weapon_data.world_model
 
 	if packed_scene == null:
-		push_error("[WeaponScene] Не удалось загрузить модель.")
+		var path: String = weapon_data.world_model_path
+
+		if path.is_empty():
+			push_error("WeaponScene: у оружия не назначены world_model и world_model_path.")
+			return
+
+		if not ResourceLoader.exists(path):
+			push_error("WeaponScene: модель не найдена: " + path)
+			return
+
+		packed_scene = load(path) as PackedScene
+
+	if packed_scene == null:
+		push_error("WeaponScene: ресурс модели не является PackedScene.")
 		return
 
 	var instance: Node = packed_scene.instantiate()
 
 	if not instance is Node3D:
-		push_error("[WeaponScene] Корень модели должен быть Node3D.")
+		push_error("WeaponScene: корневой узел модели должен быть Node3D.")
 		instance.queue_free()
 		return
 
 	model_instance = instance as Node3D
 	model_root.add_child(model_instance)
-
 
 func _refresh_visual_state() -> void:
 	if runtime_state == null:
