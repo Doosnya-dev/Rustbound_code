@@ -149,6 +149,36 @@ func setup_assembly_preview(
 
 	return true
 
+func setup_runtime_weapon(
+	state: WeaponRuntimeState
+) -> bool:
+	if state == null:
+		push_error("[WeaponScene] RuntimeState не назначен.")
+		return false
+
+	if state.weapon_data == null:
+		push_error("[WeaponScene] В RuntimeState отсутствует WeaponData.")
+		return false
+
+	if not state.weapon_data.is_modular:
+		push_error(
+			"[WeaponScene] Runtime-сборка пока поддерживает "
+			+ "только модульное оружие."
+		)
+		return false
+
+	if state.weapon_data.assembly_data == null:
+		push_error(
+			"[WeaponScene] В WeaponData отсутствует AssemblyData."
+		)
+		return false
+
+	weapon_data = state.weapon_data
+	runtime_state = state
+
+	return setup_assembly_preview(
+		state.weapon_data.assembly_data
+	)
 
 # =============================================================================
 # MODEL LOADING

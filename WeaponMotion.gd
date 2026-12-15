@@ -7,8 +7,11 @@ class_name WeaponMotion
 @export var weapon_instance_path: NodePath = ^"../WeaponInstance"
 
 @export_group("Weapon Position")
-@export var hip_position: Vector3 = Vector3(0.22, -0.22, -0.42)
-@export var aim_position: Vector3 = Vector3(0.0, -0.145, -0.32)
+@export var hip_position: Vector3 = Vector3.ZERO
+@export var aim_position: Vector3 = Vector3.ZERO
+
+@export var hip_rotation: Vector3 = Vector3.ZERO
+@export var aim_rotation: Vector3 = Vector3.ZERO
 
 @export_group("Free Aim")
 @export var free_aim_sensitivity: float = 0.0012
@@ -45,6 +48,7 @@ var _current_position: Vector3 = Vector3.ZERO
 var _current_rotation: Vector3 = Vector3.ZERO
 
 var _breathing_time: float = 0.0
+var _initialized: bool = false
 
 
 func _ready() -> void:
@@ -56,15 +60,15 @@ func _ready() -> void:
 		weapon_instance_path
 	) as Node3D
 
-	if not weapon_rig:
+	if weapon_rig == null:
 		push_error("[WeaponMotion] WeaponRig не найден.")
 
-	if not weapon_instance:
+	if weapon_instance == null:
 		push_error("[WeaponMotion] WeaponInstance не найден.")
 
 
 func _process(delta: float) -> void:
-	if not weapon_rig or not weapon_instance:
+	if weapon_rig == null or weapon_instance == null:
 		return
 
 	_breathing_time += delta * breathing_speed
@@ -87,25 +91,25 @@ func add_look_input(mouse_delta: Vector2) -> void:
 		* mouse_inertia_strength
 	)
 
-	free_aim_rotation.x = clamp(
+	free_aim_rotation.x = clampf(
 		free_aim_rotation.x,
 		-free_aim_limit_yaw,
 		free_aim_limit_yaw
 	)
 
-	free_aim_rotation.y = clamp(
+	free_aim_rotation.y = clampf(
 		free_aim_rotation.y,
 		-free_aim_limit_pitch,
 		free_aim_limit_pitch
 	)
 
-	mouse_sway.x = clamp(
+	mouse_sway.x = clampf(
 		-mouse_delta.x * sway_strength,
 		-0.035,
 		0.035
 	)
 
-	mouse_sway.y = clamp(
+	mouse_sway.y = clampf(
 		-mouse_delta.y * sway_strength,
 		-0.035,
 		0.035
@@ -120,18 +124,18 @@ func add_recoil(
 	position_kick: Vector3,
 	rotation_kick: Vector3
 ) -> void:
-	var multiplier := 0.55 if is_aiming else 1.0
+	var multiplier: float = 0.55 if is_aiming else 1.0
 
 	recoil_position += position_kick * multiplier
 	recoil_rotation += rotation_kick * multiplier
 
 
 func _update_free_aim(delta: float) -> void:
-	var return_multiplier := 1.5 if is_aiming else 1.0
+	var return_multiplier: float = 1.5 if is_aiming else 1.0
 
 	free_aim_rotation = free_aim_rotation.lerp(
 		Vector2.ZERO,
-		clamp(
+		clampf(
 			delta * free_aim_return_speed * return_multiplier,
 			0.0,
 			1.0
@@ -140,25 +144,37 @@ func _update_free_aim(delta: float) -> void:
 
 	mouse_sway = mouse_sway.lerp(
 		Vector2.ZERO,
-		clamp(delta * 8.0, 0.0, 1.0)
+		clampf(delta * 8.0, 0.0, 1.0)
 	)
 
 
 func _update_recoil(delta: float) -> void:
 	recoil_position = recoil_position.lerp(
 		Vector3.ZERO,
-		clamp(delta * recoil_position_recovery, 0.0, 1.0)
+		clampf(
+			delta * recoil_position_recovery,
+			0.0,
+			1.0
+		)
 	)
 
 	recoil_rotation = recoil_rotation.lerp(
 		Vector3.ZERO,
-		clamp(delta * recoil_rotation_recovery, 0.0, 1.0)
+		clampf(
+			delta * recoil_rotation_recovery,
+			0.0,
+			1.0
+		)
 	)
 
 
 func _update_weapon_transform(delta: float) -> void:
-	var target_position := (
+	var target_position: Vector3 = (
 		aim_position if is_aiming else hip_position
+	)
+
+	var target_rotation: Vector3 = (
+		aim_rotation if is_aiming else hip_rotation
 	)
 
 	var breathing := Vector3(
@@ -179,14 +195,15 @@ func _update_weapon_transform(delta: float) -> void:
 		0.0
 	)
 
-	var final_position := (
+	var final_position: Vector3 = (
 		target_position
 		+ recoil_position
 		+ breathing
 	)
 
-	var final_rotation := (
-		free_rotation
+	var final_rotation: Vector3 = (
+		target_rotation
+		+ free_rotation
 		+ sway_rotation
 		+ recoil_rotation
 	)
@@ -203,15 +220,20 @@ func _update_weapon_transform(delta: float) -> void:
 		1.0
 	)
 
-	_current_position = _current_position.lerp(
-		final_position,
-		position_weight
-	)
+	if not _initialized:
+		_current_position = final_position
+		_current_rotation = final_rotation
+		_initialized = true
+	else:
+		_current_position = _current_position.lerp(
+			final_position,
+			position_weight
+		)
 
-	_current_rotation = _current_rotation.lerp(
-		final_rotation,
-		rotation_weight
-	)
+		_current_rotation = _current_rotation.lerp(
+			final_rotation,
+			rotation_weight
+		)
 
 	var weapon_local_transform := Transform3D(
 		Basis.from_euler(_current_rotation),
