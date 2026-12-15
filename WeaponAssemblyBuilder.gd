@@ -43,10 +43,7 @@ func build_assembly(
 	assembly_root.add_child(root_component)
 	root_component.transform = Transform3D.IDENTITY
 
-	if not _build_children(
-		assembly_data.root_part,
-		root_component
-	):
+	if not _build_children(assembly_data.root_part, root_component):
 		assembly_root.queue_free()
 		return null
 
@@ -63,9 +60,7 @@ func _build_children(
 ) -> bool:
 	for child_part: WeaponAssemblyPartData in parent_part.children:
 		if child_part == null:
-			push_error(
-				"[WeaponAssemblyBuilder] Обнаружен пустой элемент сборки."
-			)
+			push_error("[WeaponAssemblyBuilder] Обнаружен пустой элемент сборки.")
 			return false
 
 		if child_part.component_data == null:
@@ -90,15 +85,9 @@ func _build_children(
 			return false
 
 		parent_component.add_child(child_component)
-
-		# Устанавливаем компонент точно по мировому
-		# трансформу монтажного сокета.
 		child_component.global_transform = mount_transform
 
-		if not _build_children(
-			child_part,
-			child_component
-		):
+		if not _build_children(child_part, child_component):
 			return false
 
 	return true
@@ -112,9 +101,7 @@ func _instantiate_component(
 	component_data: WeaponComponentData
 ) -> Node3D:
 	if component_data == null:
-		push_error(
-			"[WeaponAssemblyBuilder] ComponentData отсутствует."
-		)
+		push_error("[WeaponAssemblyBuilder] ComponentData отсутствует.")
 		return null
 
 	if component_data.model_scene == null:
@@ -131,15 +118,11 @@ func _instantiate_component(
 			"[WeaponAssemblyBuilder] Модель '%s' должна иметь корневой Node3D."
 			% component_data.component_id
 		)
-		instance.queue_free()
+		instance.free()
 		return null
 
 	var component_node := instance as Node3D
-
 	component_node.name = component_data.component_id
-
-	# Помечаем установленную деталь, чтобы поиск сокетов
-	# родительского компонента не заходил внутрь неё.
 	component_node.set_meta(COMPONENT_META, true)
 
 	return component_node
@@ -173,6 +156,7 @@ func _get_mount_transform(
 				parent_component.name
 			]
 		)
+		_print_component_tree(parent_component)
 		return null
 
 	if not part_data.is_rail_mount:
@@ -198,6 +182,7 @@ func _get_mount_transform(
 				parent_component.name
 			]
 		)
+		_print_component_tree(parent_component)
 		return null
 
 	return _interpolate_rail_transform(
@@ -226,13 +211,8 @@ func _interpolate_rail_transform(
 		weight
 	)
 
-	var start_rotation := (
-		start_transform.basis.get_rotation_quaternion()
-	)
-
-	var end_rotation := (
-		end_transform.basis.get_rotation_quaternion()
-	)
+	var start_rotation := start_transform.basis.get_rotation_quaternion()
+	var end_rotation := end_transform.basis.get_rotation_quaternion()
 
 	var interpolated_rotation := start_rotation.slerp(
 		end_rotation,
@@ -253,17 +233,93 @@ func _find_socket(
 	parent: Node,
 	socket_name: String
 ) -> Node3D:
-	if parent is Node3D and parent.name == StringName(socket_name):
-		return parent as Node3D
+	# Первый проход: ищем только в самой детали.
+	# ВАЖНО: корень parent_component проверяется, несмотря на COMPONENT_META.
+	# Пропускаются только дочерние корни уже установленных компонентов.
+	var result := _find_socket_recursive(
+		parent,
+		socket_name,
+		true,
+		true
+	)
 
-	for child: Node in parent.get_children():
-		# Не ищем сокеты внутри уже установленных компонентов.
-		if child.has_meta(COMPONENT_META):
+	if result != null:
+		return result
+
+	# Второй проход: резервный поиск по всему дереву,
+	# включая дочерние компоненты.
+	result = _find_socket_recursive(
+		parent,
+		socket_name,
+		false,
+		true
+	)
+
+	return result
+
+
+func _find_socket_recursive(
+	current_node: Node,
+	socket_name: String,
+	skip_installed_components: bool,
+	is_root: bool = true
+) -> Node3D:
+	# Не отбрасываем сам корень детали из-за COMPONENT_META.
+	# Проверяем имя независимо от того, является ли узел промежуточным.
+	if current_node is Node3D:
+		if String(current_node.name).to_lower() == socket_name.to_lower():
+			return current_node as Node3D
+
+	for child: Node in current_node.get_children():
+		# Пропускаем только корни уже установленных компонентов.
+		# Сам parent_component никогда не пропускается.
+		if skip_installed_components and child.has_meta(COMPONENT_META):
 			continue
 
-		var result := _find_socket(child, socket_name)
+		var result := _find_socket_recursive(
+			child,
+			socket_name,
+			skip_installed_components,
+			false
+		)
 
 		if result != null:
 			return result
 
 	return null
+
+
+# =============================================================================
+# DEBUG
+# =============================================================================
+
+func _print_component_tree(component_root: Node) -> void:
+	push_warning(
+		"[WeaponAssemblyBuilder] Фактическое дерево компонента '%s':"
+		% component_root.name
+	)
+
+	_print_node_recursive(component_root, 0)
+
+
+func _print_node_recursive(node: Node, depth: int) -> void:
+	var indent := "  ".repeat(depth)
+	var node_type := node.get_class()
+	var node_name := String(node.name)
+	var component_marker := ""
+
+	if node.has_meta(COMPONENT_META):
+		component_marker = " [INSTALLED COMPONENT]"
+
+	print(
+		"[WeaponAssemblyBuilder] %s%s <%s>%s"
+		% [
+			indent,
+			node_name,
+			node_type,
+			component_marker
+		]
+	)
+
+	for child: Node in node.get_children():
+		_print_node_recursive(child, depth + 1)
