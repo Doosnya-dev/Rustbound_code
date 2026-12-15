@@ -1,0 +1,12 @@
+[gd_resource type="Resource" script_class="WeaponComponentData" format=3 uid="uid://da7vicpin7umu"]
+
+[ext_resource type="Script" uid="uid://d4g4shln2l7hj" path="res://resources/scripts_main/weapon/WeaponComponentData.gd" id="1_script"]
+[ext_resource type="PackedScene" uid="uid://da1vpmixvmvsb" path="res://resources/models/weapon_parts/rec_upper_m4a1.glb" id="2_model"]
+
+[resource]
+script = ExtResource("1_script")
+component_id = "m4a1_upper_receiver"
+display_name = "M4A1 Upper Receiver"
+component_type = "receiver_upper"
+compatible_slots = Array[String](["upper_receiver"])
+model_scene = ExtResource("2_model")

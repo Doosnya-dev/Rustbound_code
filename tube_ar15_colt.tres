@@ -1,0 +1,12 @@
+[gd_resource type="Resource" script_class="WeaponComponentData" load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://resources/scripts_main/weapon/WeaponComponentData.gd" id="1_script"]
+[ext_resource type="PackedScene" path="res://resources/models/weapon_parts/tube_ar15_colt.glb" id="2_model"]
+
+[resource]
+script = ExtResource("1_script")
+component_id = "m4a1_buffer_tube_colt"
+display_name = "Colt Buffer Tube"
+component_type = "buffer_tube"
+compatible_slots = Array[String](["buffer_tube"])
+model_scene = ExtResource("2_model")

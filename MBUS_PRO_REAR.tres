@@ -1,0 +1,12 @@
+[gd_resource type="Resource" script_class="WeaponComponentData" format=3 uid="uid://cbjbbjhew6l6m"]
+
+[ext_resource type="Script" uid="uid://d4g4shln2l7hj" path="res://resources/scripts_main/weapon/WeaponComponentData.gd" id="1_script"]
+[ext_resource type="PackedScene" uid="uid://dfiw3c148j4mb" path="res://resources/models/weapon_parts/MBUS_PRO_REAR.glb" id="2_model"]
+
+[resource]
+script = ExtResource("1_script")
+component_id = "mbus_pro_rear"
+display_name = "Magpul MBUS PRO Rear Sight"
+component_type = "iron_sight_rear"
+compatible_slots = Array[String](["rear_sight"])
+model_scene = ExtResource("2_model")

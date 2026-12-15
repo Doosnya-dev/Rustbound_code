@@ -1,0 +1,12 @@
+[gd_resource type="Resource" script_class="WeaponComponentData" load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://resources/scripts_main/weapon/WeaponComponentData.gd" id="1_script"]
+[ext_resource type="PackedScene" path="res://resources/models/weapon_parts/tactical_grip_ar15_MAGPUL_AFG2.glb" id="2_model"]
+
+[resource]
+script = ExtResource("1_script")
+component_id = "tactical_grip_ar15_magpul_afg2"
+display_name = "Magpul AFG2 Angled Foregrip"
+component_type = "angled_grip"
+compatible_slots = Array[String](["foregrip"])
+model_scene = ExtResource("2_model")

@@ -1,0 +1,12 @@
+[gd_resource type="Resource" script_class="WeaponComponentData" format=3 uid="uid://buqdq1ik8jq21"]
+
+[ext_resource type="PackedScene" uid="uid://cssjck24eoune" path="res://resources/models/weapon_parts/grip_ar15_SKELETONIZED_GRIPS.glb" id="1_ykoaa"]
+[ext_resource type="Script" uid="uid://d4g4shln2l7hj" path="res://resources/scripts_main/weapon/WeaponComponentData.gd" id="2_0hboj"]
+
+[resource]
+script = ExtResource("2_0hboj")
+component_id = "m4a1_pistol_grip_skeletonized"
+display_name = "Skeletonized Pistol Grip"
+component_type = "pistol_grip"
+compatible_slots = Array[String](["pistol_grip"])
+model_scene = ExtResource("1_ykoaa")

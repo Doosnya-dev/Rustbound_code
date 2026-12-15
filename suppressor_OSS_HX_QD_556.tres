@@ -1,0 +1,12 @@
+[gd_resource type="Resource" script_class="WeaponComponentData" load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://resources/scripts_main/weapon/WeaponComponentData.gd" id="1_script"]
+[ext_resource type="PackedScene" path="res://resources/models/weapon_parts/suppressor_OSS_HX_QD_556.glb" id="2_model"]
+
+[resource]
+script = ExtResource("1_script")
+component_id = "suppressor_oss_hx_qd_556"
+display_name = "OSS HX-QD 556 Suppressor"
+component_type = "muzzle_device"
+compatible_slots = Array[String](["muzzle_device"])
+model_scene = ExtResource("2_model")

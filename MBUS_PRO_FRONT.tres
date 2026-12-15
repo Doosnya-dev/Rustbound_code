@@ -1,0 +1,13 @@
+[gd_resource type="Resource" script_class="WeaponComponentData" format=3 uid="uid://dqor0ce28i2mc"]
+
+[ext_resource type="Script" uid="uid://d4g4shln2l7hj" path="res://resources/scripts_main/weapon/WeaponComponentData.gd" id="1_script"]
+[ext_resource type="PackedScene" uid="uid://l7cyylsheco5" path="res://resources/models/weapon_parts/MBUS_PRO_FRONT.glb" id="2_model"]
+
+[resource]
+script = ExtResource("1_script")
+component_id = "mbus_pro_front"
+display_name = "Magpul MBUS PRO Front Sight"
+component_type = "iron_sight_front"
+compatible_slots = Array[String](["front_sight"])
+model_scene = ExtResource("2_model")
+rail_free_slide = true
