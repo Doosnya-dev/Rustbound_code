@@ -1,17 +1,83 @@
-
 extends Node3D
 class_name WeaponMotion
+
+
+enum HandlingMode {
+	SAFETY,
+	HIGH_READY,
+	LOW_READY,
+	READY,
+	FULL_READY
+}
+
 
 @export_group("References")
 @export var weapon_rig_path: NodePath = ^"../WeaponRig"
 @export var weapon_instance_path: NodePath = ^"../WeaponInstance"
+@export var weapon_controller_path: NodePath = ^"../../WeaponController"
 
-@export_group("Weapon Position")
+
+@export_group("Base Position")
 @export var hip_position: Vector3 = Vector3.ZERO
 @export var aim_position: Vector3 = Vector3.ZERO
 
 @export var hip_rotation: Vector3 = Vector3.ZERO
 @export var aim_rotation: Vector3 = Vector3.ZERO
+
+
+@export_group("Handling - Safety")
+@export var safety_position: Vector3 = Vector3(0.0, -0.12, 0.04)
+@export var safety_rotation: Vector3 = Vector3(
+	deg_to_rad(-18.0), 0.0, 0.0
+)
+
+
+@export_group("Handling - High Ready")
+@export var high_ready_position: Vector3 = Vector3(0.0, 0.10, 0.0)
+@export var high_ready_rotation: Vector3 = Vector3(
+	deg_to_rad(15.0), 0.0, 0.0
+)
+
+
+@export_group("Handling - Low Ready")
+@export var low_ready_position: Vector3 = Vector3(0.0, -0.10, 0.0)
+@export var low_ready_rotation: Vector3 = Vector3(
+	deg_to_rad(-12.0), 0.0, 0.0
+)
+
+
+@export_group("Handling - Ready")
+@export var ready_position: Vector3 = Vector3.ZERO
+@export var ready_rotation: Vector3 = Vector3.ZERO
+
+
+@export_group("Handling - Full Ready")
+@export var full_ready_position: Vector3 = Vector3.ZERO
+@export var full_ready_rotation: Vector3 = Vector3.ZERO
+
+
+@export_group("Weapon Dynamics")
+@export_range(0.1, 20.0, 0.1)
+var reference_mass_kg: float = 3.5
+
+@export_range(1.0, 300.0, 1.0)
+var position_spring: float = 85.0
+
+@export_range(1.0, 300.0, 1.0)
+var rotation_spring: float = 65.0
+
+@export_range(0.1, 3.0, 0.05)
+var position_damping_ratio: float = 1.0
+
+@export_range(0.1, 3.0, 0.05)
+var rotation_damping_ratio: float = 1.0
+
+@export_range(0.0, 0.01, 0.0001)
+var movement_inertia_strength: float = 0.0015
+
+@export_range(0.01, 0.5, 0.01)
+var movement_inertia_limit: float = 0.12
+
 
 @export_group("Free Aim")
 @export var free_aim_sensitivity: float = 0.0012
@@ -19,24 +85,24 @@ class_name WeaponMotion
 @export var free_aim_limit_pitch: float = 0.16
 @export var free_aim_return_speed: float = 7.0
 
-@export_group("Weapon Inertia")
-@export var position_spring: float = 12.0
-@export var rotation_spring: float = 10.0
-@export var mouse_inertia_strength: float = 0.65
 
 @export_group("Weapon Sway")
 @export var sway_strength: float = 0.012
 @export var breathing_strength: float = 0.0015
 @export var breathing_speed: float = 1.4
 
+
 @export_group("Recoil")
 @export var recoil_position_recovery: float = 10.0
 @export var recoil_rotation_recovery: float = 8.0
 
+
 var weapon_rig: WeaponRig = null
 var weapon_instance: Node3D = null
+var weapon_controller: WeaponController = null
 
 var is_aiming: bool = false
+var handling_mode: HandlingMode = HandlingMode.SAFETY
 
 var free_aim_rotation: Vector2 = Vector2.ZERO
 var mouse_sway: Vector2 = Vector2.ZERO
@@ -47,8 +113,22 @@ var recoil_rotation: Vector3 = Vector3.ZERO
 var _current_position: Vector3 = Vector3.ZERO
 var _current_rotation: Vector3 = Vector3.ZERO
 
+var _position_velocity: Vector3 = Vector3.ZERO
+var _rotation_velocity: Vector3 = Vector3.ZERO
+
+var _previous_local_velocity: Vector3 = Vector3.ZERO
+var _has_previous_velocity: bool = false
+
 var _breathing_time: float = 0.0
 var _initialized: bool = false
+
+var _configured_weapon: WeaponData = null
+var _configured_runtime_state: WeaponRuntimeState = null
+
+var _effective_mass: float = 3.5
+var _effective_balance: float = 0.0
+var _mass_scale: float = 1.0
+var _balance_scale: float = 1.0
 
 
 func _ready() -> void:
@@ -60,35 +140,217 @@ func _ready() -> void:
 		weapon_instance_path
 	) as Node3D
 
+	weapon_controller = get_node_or_null(
+		weapon_controller_path
+	) as WeaponController
+
 	if weapon_rig == null:
 		push_error("[WeaponMotion] WeaponRig не найден.")
 
 	if weapon_instance == null:
 		push_error("[WeaponMotion] WeaponInstance не найден.")
 
+	if weapon_controller == null:
+		push_error("[WeaponMotion] WeaponController не найден.")
+
 
 func _process(delta: float) -> void:
 	if weapon_rig == null or weapon_instance == null:
 		return
 
-	_breathing_time += delta * breathing_speed
+	_sync_weapon_configuration()
 
-	_update_free_aim(delta)
-	_update_recoil(delta)
-	_update_weapon_transform(delta)
+	var safe_delta: float = minf(delta, 0.05)
 
+	_breathing_time += safe_delta * breathing_speed
+
+	_update_free_aim(safe_delta)
+	_update_recoil(safe_delta)
+	_update_weapon_transform(safe_delta)
+
+
+# =============================================================================
+# WEAPON CONFIGURATION
+# =============================================================================
+
+func _sync_weapon_configuration() -> void:
+	if weapon_controller == null:
+		return
+
+	var current_data: WeaponData = weapon_controller.current_weapon
+	var current_state: WeaponRuntimeState = (
+		weapon_controller.weapon_runtime_state
+	)
+
+	if current_data == _configured_weapon:
+		if current_state == _configured_runtime_state:
+			return
+
+	if current_data == null:
+		_configured_weapon = null
+		_configured_runtime_state = null
+		_reset_dynamics()
+		return
+
+	configure_weapon(current_data, current_state)
+
+
+func configure_weapon(
+	data: WeaponData,
+	state: WeaponRuntimeState = null
+) -> void:
+	if data == null:
+		return
+
+	_configured_weapon = data
+	_configured_runtime_state = state
+
+	_effective_mass = maxf(data.weight, 0.0)
+	_effective_balance = data.balance
+
+	if state != null:
+		for component_value: Variant in state.installed_components.values():
+			var component: WeaponComponentData = null
+
+			if component_value is WeaponComponentData:
+				component = component_value as WeaponComponentData
+
+			elif component_value is WeaponAssemblyPartData:
+				var assembly_part := component_value as WeaponAssemblyPartData
+				component = assembly_part.component_data
+
+			if component == null:
+				continue
+
+			_effective_mass += maxf(component.weight, 0.0)
+			_effective_balance += component.balance
+
+	if _effective_mass <= 0.0:
+		_effective_mass = reference_mass_kg
+
+	_mass_scale = clampf(
+		sqrt(_effective_mass / maxf(reference_mass_kg, 0.1)),
+		0.5,
+		2.5
+	)
+
+	_balance_scale = 1.0 + clampf(
+		absf(_effective_balance) / 100.0,
+		0.0,
+		0.5
+	)
+
+	handling_mode = HandlingMode.SAFETY
+	is_aiming = false
+
+	_reset_dynamics()
+
+
+func _reset_dynamics() -> void:
+	_current_position = Vector3.ZERO
+	_current_rotation = Vector3.ZERO
+
+	_position_velocity = Vector3.ZERO
+	_rotation_velocity = Vector3.ZERO
+
+	recoil_position = Vector3.ZERO
+	recoil_rotation = Vector3.ZERO
+
+	free_aim_rotation = Vector2.ZERO
+	mouse_sway = Vector2.ZERO
+
+	_initialized = false
+	_has_previous_velocity = false
+
+
+# =============================================================================
+# HANDLING MODES
+# =============================================================================
+
+func set_handling_mode(mode: int) -> bool:
+	if mode < HandlingMode.SAFETY or mode > HandlingMode.FULL_READY:
+		return false
+
+	handling_mode = mode as HandlingMode
+
+	if handling_mode == HandlingMode.SAFETY:
+		is_aiming = false
+
+	return true
+
+
+func cycle_handling_mode() -> HandlingMode:
+	var next_mode: int = (
+		(int(handling_mode) + 1)
+		% (HandlingMode.size())
+	)
+
+	set_handling_mode(next_mode)
+
+	return handling_mode
+
+
+func get_handling_mode() -> HandlingMode:
+	return handling_mode
+
+
+func is_trigger_locked() -> bool:
+	return handling_mode == HandlingMode.SAFETY
+
+
+func _get_handling_position() -> Vector3:
+	match handling_mode:
+		HandlingMode.SAFETY:
+			return safety_position
+
+		HandlingMode.HIGH_READY:
+			return high_ready_position
+
+		HandlingMode.LOW_READY:
+			return low_ready_position
+
+		HandlingMode.READY:
+			return ready_position
+
+		HandlingMode.FULL_READY:
+			return full_ready_position
+
+	return Vector3.ZERO
+
+
+func _get_handling_rotation() -> Vector3:
+	match handling_mode:
+		HandlingMode.SAFETY:
+			return safety_rotation
+
+		HandlingMode.HIGH_READY:
+			return high_ready_rotation
+
+		HandlingMode.LOW_READY:
+			return low_ready_rotation
+
+		HandlingMode.READY:
+			return ready_rotation
+
+		HandlingMode.FULL_READY:
+			return full_ready_rotation
+
+	return Vector3.ZERO
+
+
+# =============================================================================
+# LOOK INPUT
+# =============================================================================
 
 func add_look_input(mouse_delta: Vector2) -> void:
 	free_aim_rotation.x -= (
 		mouse_delta.x
 		* free_aim_sensitivity
-		* mouse_inertia_strength
 	)
 
 	free_aim_rotation.y += (
 		mouse_delta.y
 		* free_aim_sensitivity
-		* mouse_inertia_strength
 	)
 
 	free_aim_rotation.x = clampf(
@@ -117,35 +379,27 @@ func add_look_input(mouse_delta: Vector2) -> void:
 
 
 func set_aiming(value: bool) -> void:
-	is_aiming = value
+	is_aiming = (
+		value
+		and handling_mode != HandlingMode.SAFETY
+	)
 
+
+# =============================================================================
+# RECOIL
+# =============================================================================
 
 func add_recoil(
 	position_kick: Vector3,
 	rotation_kick: Vector3
 ) -> void:
-	var multiplier: float = 0.55 if is_aiming else 1.0
+	var recoil_multiplier: float = 1.0 / maxf(_mass_scale, 0.5)
 
-	recoil_position += position_kick * multiplier
-	recoil_rotation += rotation_kick * multiplier
+	if is_aiming or handling_mode == HandlingMode.FULL_READY:
+		recoil_multiplier *= 0.55
 
-
-func _update_free_aim(delta: float) -> void:
-	var return_multiplier: float = 1.5 if is_aiming else 1.0
-
-	free_aim_rotation = free_aim_rotation.lerp(
-		Vector2.ZERO,
-		clampf(
-			delta * free_aim_return_speed * return_multiplier,
-			0.0,
-			1.0
-		)
-	)
-
-	mouse_sway = mouse_sway.lerp(
-		Vector2.ZERO,
-		clampf(delta * 8.0, 0.0, 1.0)
-	)
+	recoil_position += position_kick * recoil_multiplier
+	recoil_rotation += rotation_kick * recoil_multiplier
 
 
 func _update_recoil(delta: float) -> void:
@@ -168,14 +422,104 @@ func _update_recoil(delta: float) -> void:
 	)
 
 
-func _update_weapon_transform(delta: float) -> void:
-	var target_position: Vector3 = (
-		aim_position if is_aiming else hip_position
+# =============================================================================
+# FREE AIM AND SWAY
+# =============================================================================
+
+func _update_free_aim(delta: float) -> void:
+	var return_multiplier: float = (
+		1.5 if is_aiming else 1.0
 	)
 
-	var target_rotation: Vector3 = (
-		aim_rotation if is_aiming else hip_rotation
+	free_aim_rotation = free_aim_rotation.lerp(
+		Vector2.ZERO,
+		clampf(
+			delta * free_aim_return_speed * return_multiplier,
+			0.0,
+			1.0
+		)
 	)
+
+	mouse_sway = mouse_sway.lerp(
+		Vector2.ZERO,
+		clampf(delta * 8.0, 0.0, 1.0)
+	)
+
+
+# =============================================================================
+# MOVEMENT INERTIA
+# =============================================================================
+
+func _get_movement_inertia(delta: float) -> Vector3:
+	if weapon_rig == null:
+		return Vector3.ZERO
+
+	var body: Node3D = weapon_rig.player_body
+
+	if not is_instance_valid(body):
+		return Vector3.ZERO
+
+	if not body is CharacterBody3D:
+		return Vector3.ZERO
+
+	var character := body as CharacterBody3D
+
+	var body_basis: Basis = body.global_basis.orthonormalized()
+
+	var local_velocity: Vector3 = (
+		body_basis.inverse() * character.velocity
+	)
+
+	if not _has_previous_velocity:
+		_previous_local_velocity = local_velocity
+		_has_previous_velocity = true
+		return Vector3.ZERO
+
+	var acceleration: Vector3 = (
+		local_velocity - _previous_local_velocity
+	) / maxf(delta, 0.001)
+
+	_previous_local_velocity = local_velocity
+
+	var inertia: Vector3 = (
+		-acceleration * movement_inertia_strength
+	)
+
+	inertia.x = clampf(
+		inertia.x,
+		-movement_inertia_limit,
+		movement_inertia_limit
+	)
+
+	inertia.y = clampf(
+		inertia.y,
+		-movement_inertia_limit,
+		movement_inertia_limit
+	)
+
+	inertia.z = clampf(
+		inertia.z,
+		-movement_inertia_limit,
+		movement_inertia_limit
+	)
+
+	return inertia
+
+
+# =============================================================================
+# DYNAMIC TRANSFORM
+# =============================================================================
+
+func _update_weapon_transform(delta: float) -> void:
+	var mode_position: Vector3 = _get_handling_position()
+	var mode_rotation: Vector3 = _get_handling_rotation()
+
+	var target_position: Vector3 = hip_position + mode_position
+	var target_rotation: Vector3 = hip_rotation + mode_rotation
+
+	if is_aiming or handling_mode == HandlingMode.FULL_READY:
+		target_position = aim_position + full_ready_position
+		target_rotation = aim_rotation + full_ready_rotation
 
 	var breathing := Vector3(
 		0.0,
@@ -195,45 +539,52 @@ func _update_weapon_transform(delta: float) -> void:
 		0.0
 	)
 
-	var final_position: Vector3 = (
-		target_position
-		+ recoil_position
-		+ breathing
-	)
+	target_position += breathing
+	target_position += recoil_position
+	target_position += _get_movement_inertia(delta)
 
-	var final_rotation: Vector3 = (
-		target_rotation
-		+ free_rotation
-		+ sway_rotation
-		+ recoil_rotation
-	)
-
-	var position_weight: float = clampf(
-		delta * position_spring,
-		0.0,
-		1.0
-	)
-
-	var rotation_weight: float = clampf(
-		delta * rotation_spring,
-		0.0,
-		1.0
-	)
+	target_rotation += free_rotation
+	target_rotation += sway_rotation
+	target_rotation += recoil_rotation
 
 	if not _initialized:
-		_current_position = final_position
-		_current_rotation = final_rotation
+		_current_position = target_position
+		_current_rotation = target_rotation
 		_initialized = true
-	else:
-		_current_position = _current_position.lerp(
-			final_position,
-			position_weight
-		)
 
-		_current_rotation = _current_rotation.lerp(
-			final_rotation,
-			rotation_weight
-		)
+	var mass_factor: float = maxf(_mass_scale, 0.5)
+	var balance_factor: float = maxf(_balance_scale, 0.5)
+
+	var position_stiffness: float = (
+		position_spring / mass_factor
+	)
+
+	var rotation_stiffness: float = (
+		rotation_spring
+		/ (mass_factor * balance_factor)
+	)
+
+	var position_damping: float = (
+		2.0
+		* sqrt(position_stiffness)
+		* position_damping_ratio
+	)
+
+	var rotation_damping: float = (
+		2.0
+		* sqrt(rotation_stiffness)
+		* rotation_damping_ratio
+	)
+
+	_integrate_dynamics(
+		target_position,
+		target_rotation,
+		position_stiffness,
+		rotation_stiffness,
+		position_damping,
+		rotation_damping,
+		delta
+	)
 
 	var weapon_local_transform := Transform3D(
 		Basis.from_euler(_current_rotation),
@@ -244,3 +595,66 @@ func _update_weapon_transform(delta: float) -> void:
 		weapon_rig.global_transform
 		* weapon_local_transform
 	)
+
+
+func _integrate_dynamics(
+	target_position: Vector3,
+	target_rotation: Vector3,
+	position_stiffness: float,
+	rotation_stiffness: float,
+	position_damping: float,
+	rotation_damping: float,
+	delta: float
+) -> void:
+	var steps: int = maxi(
+		1,
+		ceili(delta / 0.016)
+	)
+
+	var step_delta: float = delta / float(steps)
+
+	for i: int in range(steps):
+		var position_error: Vector3 = (
+			target_position - _current_position
+		)
+
+		var rotation_error := Vector3(
+			angle_difference(
+				_current_rotation.x,
+				target_rotation.x
+			),
+			angle_difference(
+				_current_rotation.y,
+				target_rotation.y
+			),
+			angle_difference(
+				_current_rotation.z,
+				target_rotation.z
+			)
+		)
+
+		var position_acceleration: Vector3 = (
+			position_error * position_stiffness
+			- _position_velocity * position_damping
+		)
+
+		var rotation_acceleration: Vector3 = (
+			rotation_error * rotation_stiffness
+			- _rotation_velocity * rotation_damping
+		)
+
+		_position_velocity += (
+			position_acceleration * step_delta
+		)
+
+		_rotation_velocity += (
+			rotation_acceleration * step_delta
+		)
+
+		_current_position += (
+			_position_velocity * step_delta
+		)
+
+		_current_rotation += (
+			_rotation_velocity * step_delta
+		)
