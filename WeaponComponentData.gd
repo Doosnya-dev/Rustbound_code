@@ -48,3 +48,9 @@ class_name WeaponComponentData
 
 @export var durability_modifier: float = 0.0
 @export var durability_burn_modifier: float = 0.0
+
+@export_group("Rail Properties")
+@export var rail_free_slide: bool = false
+@export_range(0.001, 0.1, 0.001) var rail_snap_step_m: float = 0.01
+@export_range(0.001, 1.0, 0.001) var rail_component_length_m: float = 0.0
+@export var rail_overlap_check: bool = true

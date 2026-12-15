@@ -3,6 +3,13 @@ extends RefCounted
 class_name WeaponAssemblyBuilder
 
 
+const COMPONENT_META := &"weapon_assembly_component"
+
+
+# =============================================================================
+# PUBLIC API
+# =============================================================================
+
 func build_assembly(
 	assembly_data: WeaponAssemblyData,
 	base_part_mount: Node3D
@@ -15,7 +22,7 @@ func build_assembly(
 		push_error("[WeaponAssemblyBuilder] RootPart не назначен.")
 		return null
 
-	if base_part_mount == null:
+	if base_part_mount == null or not is_instance_valid(base_part_mount):
 		push_error("[WeaponAssemblyBuilder] BasePartMount недоступен.")
 		return null
 
@@ -46,6 +53,10 @@ func build_assembly(
 	return assembly_root
 
 
+# =============================================================================
+# RECURSIVE ASSEMBLY
+# =============================================================================
+
 func _build_children(
 	parent_part: WeaponAssemblyPartData,
 	parent_component: Node3D
@@ -59,7 +70,7 @@ func _build_children(
 
 		if child_part.component_data == null:
 			push_error(
-				"[WeaponAssemblyBuilder] У дочернего элемента отсутствует ComponentData."
+				"[WeaponAssemblyBuilder] У элемента сборки отсутствует ComponentData."
 			)
 			return false
 
@@ -80,8 +91,8 @@ func _build_children(
 
 		parent_component.add_child(child_component)
 
-		# Совмещаем корневой pivot компонента с монтажным
-		# трансформом сокета родительского компонента.
+		# Устанавливаем компонент точно по мировому
+		# трансформу монтажного сокета.
 		child_component.global_transform = mount_transform
 
 		if not _build_children(
@@ -92,6 +103,10 @@ func _build_children(
 
 	return true
 
+
+# =============================================================================
+# COMPONENT INSTANTIATION
+# =============================================================================
 
 func _instantiate_component(
 	component_data: WeaponComponentData
@@ -120,10 +135,19 @@ func _instantiate_component(
 		return null
 
 	var component_node := instance as Node3D
+
 	component_node.name = component_data.component_id
+
+	# Помечаем установленную деталь, чтобы поиск сокетов
+	# родительского компонента не заходил внутрь неё.
+	component_node.set_meta(COMPONENT_META, true)
 
 	return component_node
 
+
+# =============================================================================
+# MOUNT TRANSFORM
+# =============================================================================
 
 func _get_mount_transform(
 	parent_component: Node3D,
@@ -152,11 +176,12 @@ func _get_mount_transform(
 		return null
 
 	if not part_data.is_rail_mount:
-		return (start_node as Node3D).global_transform
+		return start_node.global_transform
 
 	if part_data.rail_end_socket_name.is_empty():
 		push_error(
-			"[WeaponAssemblyBuilder] Для рельсового крепления не задан rail_end_socket_name."
+			"[WeaponAssemblyBuilder] Для рельсового крепления "
+			+ "не задан rail_end_socket_name."
 		)
 		return null
 
@@ -167,7 +192,7 @@ func _get_mount_transform(
 
 	if end_node == null:
 		push_error(
-			"[WeaponAssemblyBuilder] Конечный сокет рельсы '%s' не найден в '%s'."
+			"[WeaponAssemblyBuilder] Конечный сокет '%s' не найден в '%s'."
 			% [
 				part_data.rail_end_socket_name,
 				parent_component.name
@@ -176,11 +201,15 @@ func _get_mount_transform(
 		return null
 
 	return _interpolate_rail_transform(
-		start_node as Node3D,
-		end_node as Node3D,
+		start_node,
+		end_node,
 		part_data.rail_position
 	)
 
+
+# =============================================================================
+# RAIL TRANSFORM
+# =============================================================================
 
 func _interpolate_rail_transform(
 	start_socket: Node3D,
@@ -197,8 +226,13 @@ func _interpolate_rail_transform(
 		weight
 	)
 
-	var start_rotation := start_transform.basis.get_rotation_quaternion()
-	var end_rotation := end_transform.basis.get_rotation_quaternion()
+	var start_rotation := (
+		start_transform.basis.get_rotation_quaternion()
+	)
+
+	var end_rotation := (
+		end_transform.basis.get_rotation_quaternion()
+	)
 
 	var interpolated_rotation := start_rotation.slerp(
 		end_rotation,
@@ -211,14 +245,22 @@ func _interpolate_rail_transform(
 	)
 
 
+# =============================================================================
+# SOCKET SEARCH
+# =============================================================================
+
 func _find_socket(
 	parent: Node,
 	socket_name: String
 ) -> Node3D:
-	if parent.name == StringName(socket_name) and parent is Node3D:
+	if parent is Node3D and parent.name == StringName(socket_name):
 		return parent as Node3D
 
 	for child: Node in parent.get_children():
+		# Не ищем сокеты внутри уже установленных компонентов.
+		if child.has_meta(COMPONENT_META):
+			continue
+
 		var result := _find_socket(child, socket_name)
 
 		if result != null:

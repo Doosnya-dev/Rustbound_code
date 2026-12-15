@@ -8,7 +8,7 @@ var _mounts: Array[Dictionary] = []
 
 # Регистрирует установленный компонент на рельсе.
 # Компоненты с rail_free_slide = false остаются неподвижными,
-# но занимают пространство и блокируют пересечения.
+# но при включённом overlap_check занимают место на рельсе.
 func register_component(
 	component: Node3D,
 	start_socket: Node3D,
@@ -19,8 +19,30 @@ func register_component(
 	free_slide: bool,
 	overlap_check: bool
 ) -> bool:
-	if component == null or start_socket == null or end_socket == null:
-		push_error("[WeaponRailRuntime] Не удалось зарегистрировать крепление: отсутствует узел.")
+	if (
+		component == null
+		or start_socket == null
+		or end_socket == null
+		or not is_instance_valid(component)
+		or not is_instance_valid(start_socket)
+		or not is_instance_valid(end_socket)
+	):
+		push_error(
+			"[WeaponRailRuntime] Не удалось зарегистрировать крепление: отсутствует узел."
+		)
+		return false
+
+	if start_socket == end_socket:
+		push_error(
+			"[WeaponRailRuntime] Начальный и конечный сокеты рельсы совпадают."
+		)
+		return false
+
+	if _find_mount_index(component) != -1:
+		push_error(
+			"[WeaponRailRuntime] Компонент '%s' уже зарегистрирован."
+			% component.name
+		)
 		return false
 
 	if component_length_m <= 0.0:
@@ -42,7 +64,9 @@ func register_component(
 	)
 
 	if rail_length_m <= 0.0001:
-		push_error("[WeaponRailRuntime] Длина рельсы равна нулю.")
+		push_error(
+			"[WeaponRailRuntime] Длина рельсы равна нулю."
+		)
 		return false
 
 	if component_length_m > rail_length_m:
@@ -52,8 +76,12 @@ func register_component(
 		)
 		return false
 
-	var rail_key := _get_rail_key(start_socket, end_socket)
+	var rail_key := _get_rail_key(
+		start_socket,
+		end_socket
+	)
 
+	# rail_position — нормализованная позиция центра компонента.
 	var requested_position_m := (
 		clampf(initial_position_normalized, 0.0, 1.0)
 		* rail_length_m
@@ -102,12 +130,12 @@ func register_component(
 
 
 # Перемещает ранее зарегистрированный компонент.
-# requested_position_m — желаемая позиция центра в метрах от начала рельсы.
+# requested_position_m — позиция центра в метрах от начала рельсы.
 func move_component(
 	component: Node3D,
 	requested_position_m: float
 ) -> bool:
-	if component == null:
+	if component == null or not is_instance_valid(component):
 		return false
 
 	var mount_index := _find_mount_index(component)
@@ -127,12 +155,18 @@ func move_component(
 	var start_socket: Node3D = entry["start_socket"]
 	var end_socket: Node3D = entry["end_socket"]
 
-	if not is_instance_valid(start_socket) or not is_instance_valid(end_socket):
+	if (
+		not is_instance_valid(start_socket)
+		or not is_instance_valid(end_socket)
+	):
 		return false
 
 	var rail_length_m := start_socket.global_position.distance_to(
 		end_socket.global_position
 	)
+
+	if rail_length_m <= 0.0001:
+		return false
 
 	var rail_key: String = entry["rail_key"]
 
@@ -165,7 +199,22 @@ func move_component(
 	return true
 
 
-# Получает текущую позицию компонента на рельсе.
+# Удаляет компонент из Runtime.
+# Сам узел компонента эта функция не удаляет.
+func unregister_component(component: Node3D) -> bool:
+	if component == null:
+		return false
+
+	var mount_index := _find_mount_index(component)
+
+	if mount_index == -1:
+		return false
+
+	_mounts.remove_at(mount_index)
+	return true
+
+
+# Получает текущую позицию центра компонента на рельсе.
 func get_component_position_m(component: Node3D) -> float:
 	var index := _find_mount_index(component)
 
@@ -176,7 +225,7 @@ func get_component_position_m(component: Node3D) -> float:
 
 
 # Возвращает допустимую позицию центра компонента.
-# -1.0 означает, что установка невозможна.
+# -1.0 означает, что установка или перемещение невозможны.
 static func resolve_position(
 	requested_position_m: float,
 	rail_length_m: float,
@@ -204,6 +253,8 @@ static func resolve_position(
 		snap_step_m
 	)
 
+	# Не допускаем выхода физических границ компонента
+	# за начало и конец рельсы.
 	var clamped_position := clampf(
 		snapped_position,
 		half_length,
@@ -225,6 +276,8 @@ static func resolve_position(
 				occupied_range.y
 			)
 
+			# Касание границ разрешено.
+			# Блокируется только реальное пересечение интервалов.
 			var overlaps := (
 				candidate_start < occupied_end - 0.0001
 				and candidate_end > occupied_start + 0.0001
@@ -236,11 +289,21 @@ static func resolve_position(
 	return clamped_position
 
 
+# Строит трансформ компонента по его позиции на рельсе.
+# Позиция задаётся в метрах от начального сокета.
 static func get_rail_transform(
 	start_socket: Node3D,
 	end_socket: Node3D,
 	component_position_m: float
 ) -> Transform3D:
+	if (
+		start_socket == null
+		or end_socket == null
+		or not is_instance_valid(start_socket)
+		or not is_instance_valid(end_socket)
+	):
+		return Transform3D.IDENTITY
+
 	var start_transform := start_socket.global_transform
 	var end_transform := end_socket.global_transform
 
@@ -262,8 +325,13 @@ static func get_rail_transform(
 		weight
 	)
 
-	var start_rotation := start_transform.basis.get_rotation_quaternion()
-	var end_rotation := end_transform.basis.get_rotation_quaternion()
+	var start_rotation := (
+		start_transform.basis.get_rotation_quaternion()
+	)
+
+	var end_rotation := (
+		end_transform.basis.get_rotation_quaternion()
+	)
 
 	var rotation := start_rotation.slerp(
 		end_rotation,
@@ -276,6 +344,9 @@ static func get_rail_transform(
 	)
 
 
+# Возвращает занятые интервалы только на указанной рельсе.
+# Компоненты с overlap_check = false не участвуют
+# в проверке пересечений и не блокируют другие компоненты.
 func _get_occupied_ranges(
 	rail_key: String,
 	excluded_component: Node3D = null
@@ -284,6 +355,9 @@ func _get_occupied_ranges(
 
 	for entry: Dictionary in _mounts:
 		if String(entry["rail_key"]) != rail_key:
+			continue
+
+		if not bool(entry["overlap_check"]):
 			continue
 
 		var component: Node3D = entry["component"]
@@ -295,7 +369,9 @@ func _get_occupied_ranges(
 			continue
 
 		var center := float(entry["position_m"])
-		var half_length := float(entry["component_length_m"]) * 0.5
+		var half_length := (
+			float(entry["component_length_m"]) * 0.5
+		)
 
 		ranges.append(
 			Vector2(
@@ -317,6 +393,9 @@ func _find_mount_index(component: Node3D) -> int:
 	return -1
 
 
+# Два конца одной физической направляющей образуют её ключ.
+# Поэтому проверки не затрагивают другие направляющие
+# на том же компоненте.
 func _get_rail_key(
 	start_socket: Node3D,
 	end_socket: Node3D
