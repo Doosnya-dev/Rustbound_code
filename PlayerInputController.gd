@@ -1,3 +1,4 @@
+
 extends Node
 class_name PlayerInputController
 
@@ -68,7 +69,8 @@ func _validate_input_actions() -> void:
 		fire_action,
 		aim_action,
 		fire_mode_cycle_action,
-		free_look_action
+		free_look_action,
+		handling_mode_cycle_action
 	]
 
 	for action_name: StringName in actions:
@@ -95,10 +97,10 @@ func _process(delta: float) -> void:
 		return
 
 	_process_weapon_action(delta)
+	_process_handling_mode_input()
 	_process_fire_input()
 	_process_aim_input()
 	_process_fire_mode_input()
-	_process_handling_mode_input()
 
 
 func _input(event: InputEvent) -> void:
@@ -168,6 +170,23 @@ func _process_weapon_action(delta: float) -> void:
 
 
 # =============================================================================
+# HANDLING MODE
+# =============================================================================
+
+func _process_handling_mode_input() -> void:
+	if weapon_motion == null:
+		return
+
+	if not Input.is_action_just_pressed(handling_mode_cycle_action):
+		return
+
+	if Input.is_action_pressed(free_look_action):
+		return
+
+	weapon_motion.cycle_handling_mode()
+
+
+# =============================================================================
 # FIRE
 # =============================================================================
 
@@ -219,26 +238,6 @@ func _process_fire_mode_input() -> void:
 		return
 
 	weapon_controller.cycle_fire_mode()
-
-
-# =============================================================================
-# HANDLING MODE
-# =============================================================================
-
-func _process_handling_mode_input() -> void:
-	if weapon_motion == null:
-		return
-
-	if not InputMap.has_action(handling_mode_cycle_action):
-		return
-
-	if not Input.is_action_just_pressed(handling_mode_cycle_action):
-		return
-
-	if Input.is_action_pressed(free_look_action):
-		return
-
-	weapon_motion.cycle_handling_mode()
 
 
 # =============================================================================

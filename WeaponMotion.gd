@@ -1,3 +1,4 @@
+
 extends Node3D
 class_name WeaponMotion
 
@@ -102,7 +103,7 @@ var weapon_instance: Node3D = null
 var weapon_controller: WeaponController = null
 
 var is_aiming: bool = false
-var handling_mode: HandlingMode = HandlingMode.SAFETY
+var handling_mode: int = HandlingMode.SAFETY
 
 var free_aim_rotation: Vector2 = Vector2.ZERO
 var mouse_sway: Vector2 = Vector2.ZERO
@@ -271,7 +272,7 @@ func set_handling_mode(mode: int) -> bool:
 	if mode < HandlingMode.SAFETY or mode > HandlingMode.FULL_READY:
 		return false
 
-	handling_mode = mode as HandlingMode
+	handling_mode = mode
 
 	if handling_mode == HandlingMode.SAFETY:
 		is_aiming = false
@@ -279,10 +280,10 @@ func set_handling_mode(mode: int) -> bool:
 	return true
 
 
-func cycle_handling_mode() -> HandlingMode:
+func cycle_handling_mode() -> int:
 	var next_mode: int = (
-		(int(handling_mode) + 1)
-		% (HandlingMode.size())
+		(handling_mode + 1)
+		% HandlingMode.size()
 	)
 
 	set_handling_mode(next_mode)
@@ -290,7 +291,7 @@ func cycle_handling_mode() -> HandlingMode:
 	return handling_mode
 
 
-func get_handling_mode() -> HandlingMode:
+func get_handling_mode() -> int:
 	return handling_mode
 
 

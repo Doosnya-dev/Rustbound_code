@@ -136,7 +136,7 @@ func _get_mount_transform(
 	parent_component: Node3D,
 	part_data: WeaponAssemblyPartData
 ) -> Variant:
-	if part_data.parent_socket_name.is_empty():
+	if part_data.parent_socket_name.strip_edges().is_empty():
 		push_error(
 			"[WeaponAssemblyBuilder] Не задан parent_socket_name для '%s'."
 			% part_data.component_data.component_id
@@ -162,7 +162,7 @@ func _get_mount_transform(
 	if not part_data.is_rail_mount:
 		return start_node.global_transform
 
-	if part_data.rail_end_socket_name.is_empty():
+	if part_data.rail_end_socket_name.strip_edges().is_empty():
 		push_error(
 			"[WeaponAssemblyBuilder] Для рельсового крепления "
 			+ "не задан rail_end_socket_name."
@@ -230,61 +230,30 @@ func _interpolate_rail_transform(
 # =============================================================================
 
 func _find_socket(
-	parent: Node,
+	parent_component: Node3D,
 	socket_name: String
 ) -> Node3D:
-	# Первый проход: ищем только в самой детали.
-	# ВАЖНО: корень parent_component проверяется, несмотря на COMPONENT_META.
-	# Пропускаются только дочерние корни уже установленных компонентов.
-	var result := _find_socket_recursive(
-		parent,
-		socket_name,
-		true,
-		true
-	)
+	var target_name := socket_name.strip_edges().to_lower()
 
-	if result != null:
-		return result
+	if target_name.is_empty():
+		return null
 
-	# Второй проход: резервный поиск по всему дереву,
-	# включая дочерние компоненты.
-	result = _find_socket_recursive(
-		parent,
-		socket_name,
-		false,
-		true
-	)
+	var nodes_to_check: Array[Node] = [parent_component]
 
-	return result
+	while not nodes_to_check.is_empty():
+		var current_node: Node = nodes_to_check.pop_back()
 
+		if current_node is Node3D:
+			var current_name := String(current_node.name).strip_edges().to_lower()
 
-func _find_socket_recursive(
-	current_node: Node,
-	socket_name: String,
-	skip_installed_components: bool,
-	is_root: bool = true
-) -> Node3D:
-	# Не отбрасываем сам корень детали из-за COMPONENT_META.
-	# Проверяем имя независимо от того, является ли узел промежуточным.
-	if current_node is Node3D:
-		if String(current_node.name).to_lower() == socket_name.to_lower():
-			return current_node as Node3D
+			if current_name == target_name:
+				return current_node as Node3D
 
-	for child: Node in current_node.get_children():
-		# Пропускаем только корни уже установленных компонентов.
-		# Сам parent_component никогда не пропускается.
-		if skip_installed_components and child.has_meta(COMPONENT_META):
-			continue
+		for child: Node in current_node.get_children():
+			if child.has_meta(COMPONENT_META):
+				continue
 
-		var result := _find_socket_recursive(
-			child,
-			socket_name,
-			skip_installed_components,
-			false
-		)
-
-		if result != null:
-			return result
+			nodes_to_check.append(child)
 
 	return null
 
@@ -294,32 +263,37 @@ func _find_socket_recursive(
 # =============================================================================
 
 func _print_component_tree(component_root: Node) -> void:
-	push_warning(
-		"[WeaponAssemblyBuilder] Фактическое дерево компонента '%s':"
+	var tree_lines := PackedStringArray()
+
+	tree_lines.append(
+		"[WeaponAssemblyBuilder] Дерево компонента '%s':"
 		% component_root.name
 	)
 
-	_print_node_recursive(component_root, 0)
+	_collect_node_tree(component_root, 0, tree_lines)
+
+	push_warning("\n".join(tree_lines))
 
 
-func _print_node_recursive(node: Node, depth: int) -> void:
+func _collect_node_tree(
+	node: Node,
+	depth: int,
+	tree_lines: PackedStringArray
+) -> void:
 	var indent := "  ".repeat(depth)
-	var node_type := node.get_class()
-	var node_name := String(node.name)
 	var component_marker := ""
 
 	if node.has_meta(COMPONENT_META):
 		component_marker = " [INSTALLED COMPONENT]"
 
-	print(
-		"[WeaponAssemblyBuilder] %s%s <%s>%s"
-		% [
-			indent,
-			node_name,
-			node_type,
-			component_marker
-		]
-	)
+	var node_line := "%s%s <%s>%s" % [
+		indent,
+		String(node.name),
+		node.get_class(),
+		component_marker
+	]
+
+	tree_lines.append(node_line)
 
 	for child: Node in node.get_children():
-		_print_node_recursive(child, depth + 1)
+		_collect_node_tree(child, depth + 1, tree_lines)
