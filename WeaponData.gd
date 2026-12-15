@@ -26,7 +26,7 @@ class_name WeaponData
 @export var base_caliber: String = ""
 @export var compatible_ammo_types: Array[String] = []
 @export var compatible_magazines: Array[String] = []
-
+@export var assembly_data: WeaponAssemblyData
 
 # =============================================================================
 # БАЗОВЫЕ ПАРАМЕТРЫ КОНСТРУКЦИИ

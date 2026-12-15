@@ -102,6 +102,7 @@ func setup_weapon(
 # MODEL LOADING
 # =============================================================================
 
+
 func _load_weapon_model() -> bool:
 	if not is_instance_valid(base_part_mount):
 		push_error("WeaponScene: BasePartMount недоступен.")
@@ -113,6 +114,28 @@ func _load_weapon_model() -> bool:
 
 	_clear_model()
 
+	# Модульное оружие собирается исключительно по паспорту.
+	if weapon_data.is_modular:
+		if weapon_data.assembly_data == null:
+			push_error(
+				"WeaponScene: для модульного оружия не назначен assembly_data."
+			)
+			return false
+
+		var builder := WeaponAssemblyBuilder.new()
+
+		model_instance = builder.build_assembly(
+			weapon_data.assembly_data,
+			base_part_mount
+		)
+
+		return model_instance != null
+
+	# Цельное оружие использует обычную модель.
+	return _load_standalone_model()
+
+
+func _load_standalone_model() -> bool:
 	var packed_scene: PackedScene = weapon_data.world_model
 
 	if packed_scene == null:
@@ -120,7 +143,7 @@ func _load_weapon_model() -> bool:
 
 		if path.is_empty():
 			push_error(
-				"WeaponScene: у оружия не назначены world_model и world_model_path."
+				"WeaponScene: у цельного оружия не назначена модель."
 			)
 			return false
 
@@ -131,26 +154,25 @@ func _load_weapon_model() -> bool:
 		packed_scene = load(path) as PackedScene
 
 	if packed_scene == null:
-		push_error("WeaponScene: ресурс модели не является PackedScene.")
+		push_error(
+			"WeaponScene: ресурс модели не является PackedScene."
+		)
 		return false
 
 	var instance: Node = packed_scene.instantiate()
 
 	if not instance is Node3D:
 		push_error(
-			"WeaponScene: корневой узел базовой модели должен быть Node3D."
+			"WeaponScene: корневой узел модели должен быть Node3D."
 		)
 		instance.queue_free()
 		return false
 
 	model_instance = instance as Node3D
 	base_part_mount.add_child(model_instance)
-
-	# Модель устанавливается непосредственно в трансформацию BasePartMount.
 	model_instance.transform = Transform3D.IDENTITY
 
 	return true
-
 
 func _clear_model() -> void:
 	if is_instance_valid(model_instance):

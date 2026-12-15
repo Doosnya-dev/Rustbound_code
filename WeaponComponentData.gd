@@ -9,6 +9,9 @@ class_name WeaponComponentData
 @export var component_type: String = ""
 @export var compatible_slots: Array[String] = []
 
+@export_group("Visual Model")
+@export var model_scene: PackedScene
+
 @export_group("Physical Properties")
 
 # Изменение веса компонента в килограммах.
